@@ -1,3 +1,3 @@
-# Build pipeline
+# devops-pipeline
 
-See the Makefile.
+Renders Markdown sources into HTML pages.

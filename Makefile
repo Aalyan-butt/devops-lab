@@ -1,47 +1,55 @@
+# Makefile — Lab 07 model answer. Lab 05's structure, plus a lint stage and a
+# coverage target that writes the lcov report SonarQube reads.
+
 SRC_DIR := src
 OUT_DIR := out
-SOURCES := $(wildcard $(SRC_DIR)/*.txt)
-OUTPUTS := $(patsubst $(SRC_DIR)/%.txt,$(OUT_DIR)/%.txt,$(SOURCES))
+SOURCES := $(wildcard $(SRC_DIR)/*.md)
+OUTPUTS := $(patsubst $(SRC_DIR)/%.md,$(OUT_DIR)/%.html,$(SOURCES))
 
-.PHONY: all check build test clean ci
+.PHONY: all deps check lint build test coverage package clean ci help
 
-all: check test
+all: test  ## build and test everything (default)
+
+node_modules: package-lock.json
+	npm ci
+	@touch node_modules
+
+deps: node_modules  ## install exactly what the lock file says
 
 $(OUT_DIR):
 	mkdir -p $(OUT_DIR)
 
-$(OUT_DIR)/%.txt: $(SRC_DIR)/%.txt | $(OUT_DIR)
-	@echo "BUILD: $< -> $@"
-	@tr '[:lower:]' '[:upper:]' < "$<" > "$@"
+$(OUT_DIR)/%.html: $(SRC_DIR)/%.md package-lock.json | $(OUT_DIR) node_modules
+	@echo "  BUILD $< -> $@"
+	@npm run --silent build -- $< $@
 
-check:
-	@if [ ! -d "$(SRC_DIR)" ]; then \
-		echo "ERROR: source directory $(SRC_DIR) not found"; \
-		exit 1; \
-	fi
+check: node_modules  ## fail early if there is nothing to build
+	@test -d $(SRC_DIR) || { echo "ERROR: source directory $(SRC_DIR) not found"; exit 1; }
+	@test -n "$(SOURCES)" || { echo "ERROR: no .md files found in $(SRC_DIR)"; exit 1; }
+	@echo "check: $(words $(SOURCES)) source file(s) in $(SRC_DIR)"
 
-	@if [ -z "$(SOURCES)" ]; then \
-		echo "ERROR: no .txt files found in $(SRC_DIR)"; \
-		exit 1; \
-	fi
-	@echo "CHECK PASSED: $(words $(SOURCES)) source file(s) found"
-count: build ## report source files and built words
-	@ls -1 $(SRC_DIR)/*.txt | wc -l
-	@wc -w $(OUTPUTS) | tail -1
-build: $(OUTPUTS)
+lint: node_modules  ## static analysis: seconds, so it runs first
+	npm run --silent lint
 
-test: build
-	@if grep -l '[a-z]' $(OUTPUTS) >/dev/null 2>&1; then \
-	  echo "TEST FAILED: lowercase characters remain"; \
-	  exit 1; \
-	fi
-	@echo "TEST PASSED"
+build: $(OUTPUTS)  ## build every out-of-date page
 
-clean:
-	rm -rf $(OUT_DIR)
+test: build  ## run the test suite against what was built
+	@npm test --silent
 
-ci: clean check test
+coverage: build  ## the tests again, writing coverage/lcov.info for SonarQube
+	@mkdir -p coverage
+	node --test --experimental-test-coverage \
+	  --test-reporter=spec --test-reporter-destination=stdout \
+	  --test-reporter=lcov --test-reporter-destination=coverage/lcov.info
 
-# count: see section 5 of the README
-# OUTPUTS is set by the wildcard above
-# run 'make help' for all targets
+package: test  ## produce the versioned artifact
+	npm pack
+
+clean:  ## remove all generated files
+	rm -rf $(OUT_DIR) coverage *.tgz
+
+ci: clean deps check lint test package  ## everything, in pipeline order
+
+help:  ## show this help
+	@grep -E '^[a-z][a-zA-Z_-]*:.*?## ' $(MAKEFILE_LIST) \
+	 | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
